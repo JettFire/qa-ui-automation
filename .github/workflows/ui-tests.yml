@@ -1,0 +1,70 @@
+name: UI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 7 * * *"   # daily regression run
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run UI tests (headless Chromium)
+        run: |
+          mkdir -p report
+          pytest --junitxml=report/junit.xml --html=report/index.html --self-contained-html
+
+      - name: Test summary
+        if: always()
+        run: python .github/scripts/summary.py report/junit.xml >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report, screenshots, videos and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-report
+          path: |
+            report/
+            test-results/
+
+      - name: Prepare Pages artifact
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: report/
+
+  publish-report:
+    needs: test
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy HTML report to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
